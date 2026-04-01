@@ -1,17 +1,19 @@
 import itertools
 import re
 from collections import Counter, defaultdict
-from typing import Dict, List, NamedTuple
+from typing import Dict, List, NamedTuple, Set
 
 import numpy as np
 from numpy.linalg import norm
-from nltk.stem.snowball import SnowballStemmer
+from nltk.stem.snowball import SnowballStemmer, stopwords
 from nltk.tokenize import word_tokenize
 
 
 ### File IO and processing
 
 
+# We are going to inherit from NamedTuple so that ____init__, __repr__, etc. are automatically generated for us.
+# This is just a convenient way to store the document information.
 class Document(NamedTuple):
     doc_id: int
     author: List[str]
@@ -36,13 +38,21 @@ def read_stopwords(file):
     """
     Genrator that yields stopwords from the given file. You can use it like this:
 
+    NOTE: Using a generator here because text files can be very large,
+    and we don't want to load everything into memory at once. This way, we can read one word at a time.
+
     @param file: the file to be read
     """
     with open(file) as f:
-        return set([x.strip() for x in f.readlines()])
+        for line in f:
+            for token in line.split():
+                yield token
 
 
-stopwords = read_stopwords("common_words")
+# Read all the stop wor
+stop_words: Set[str] = set()
+for token in read_stopwords("common_words"):
+    stop_words.add(token)
 
 stemmer = SnowballStemmer("english")
 
