@@ -1,10 +1,13 @@
 import itertools
 import math
+from os import device_encoding
 import re
 from collections import Counter, defaultdict
-from typing import DefaultDict, Dict, List, NamedTuple, Set
+from typing import DefaultDict, Dict, List, Mapping, NamedTuple, Set, Union
 from nltk.corpus.reader import documents
+from nltk.tag import mapping
 from nltk.text import namedtuple
+from numpy.core.multiarray import flagsobj
 from typing_extensions import Doc
 
 from nltk import StemmerI
@@ -40,6 +43,7 @@ class Document(NamedTuple):
         )
 
 
+TermVector = Mapping[str, Union[float, int]]
 CATAGORY = str
 ONE = 1
 
@@ -257,7 +261,7 @@ def compute_doc_freqs(docs: List[Document]):
     return freq
 
 
-def compute_tf(doc: Document, weights: TermWeights) -> Dict[str, float]:
+def compute_tf(doc: Document, weights: TermWeights) -> TermVector:
     """
     Computes the Weighted Term Frequency (TF) vector for a single document.
 
@@ -291,9 +295,7 @@ def compute_tf(doc: Document, weights: TermWeights) -> Dict[str, float]:
     return dict(vec)  # convert back to a regular dict
 
 
-def compute_tfidf(
-    doc: Document, doc_freqs: Dict[str, float], weights: TermWeights, N: int
-):
+def compute_tfidf(doc: Document, doc_freqs: TermVector, weights: TermWeights, N: int):
     """
     Computes the TF-IDF vector for a single document.
     Uses the formula: Term_Frequency(word) * log(N / Document_Frequency(word)),
@@ -301,8 +303,8 @@ def compute_tfidf(
     """
     assert len(doc_freqs) != 0, "Document frequencies cannot be empty"
 
-    tf_idf: Dict[str, float] = {}
-    tf: Dict[str, float] = compute_tf(doc, weights)
+    tf_idf: TermVector = {}
+    tf: TermVector = compute_tf(doc, weights)
 
     # Because 'tf' already contains all unique words in the doc,
     # we can just loop through it directly
@@ -316,8 +318,8 @@ def compute_tfidf(
     return tf_idf
 
 
-def compute_boolean(doc: Document) -> Dict[str, float]:
-    vec: Dict[str, float] = {}
+def compute_boolean(doc: Document) -> TermVector:
+    vec: TermVector = {}
 
     for sec in doc.sections():
         for token in sec:
@@ -329,7 +331,7 @@ def compute_boolean(doc: Document) -> Dict[str, float]:
 ### Vector Similarity
 
 
-def dictdot(x: Dict[str, float], y: Dict[str, float]) -> float:
+def dictdot(x: TermVector, y: TermVector) -> float:
     """
     Computes the dot product of vectors x and y, represented as sparse dictionaries.
 
@@ -344,9 +346,18 @@ def dictdot(x: Dict[str, float], y: Dict[str, float]) -> float:
     return sum(x.get(key, 0) * y.get(key, 0) for key in keys)
 
 
-def cosine_sim(x: Dict[str, float], y: Dict[str, float], norms: DefaultDict[dict, float]):
+def cosine_sim(
+    x: TermVector, y: TermVector, norms: DefaultDict[TermVector, float]
+) -> float:
     """
     Computes the cosine similarity between two sparse term vectors represented as dictionaries.
+
+    Args:
+        x: First vector represented as a dictionary mapping terms to their weights.
+        y: Second vector represented as a dictionary mapping terms to their weights.
+
+    Returns:
+        (float) the computed similarity
     """
     num = dictdot(x, y)
     if num == 0:
@@ -355,27 +366,75 @@ def cosine_sim(x: Dict[str, float], y: Dict[str, float], norms: DefaultDict[dict
     x_norm = norms[x]
     y_norm = norms[y]
 
-    if(x_norm == 0):
+    if x_norm == 0:
         x_norm = np.linalg.norm(list(x.values()))
         norms[x] = float(x_norm)
 
-    if (y_norm == 0):
+    if y_norm == 0:
         y_norm = np.linalg.norm(list(y.values()))
         norms[y] = float(y_norm)
-    
-    return num / (np.linalg.norm(list(x.values())) * np.linalg.norm(list(y.values())))
+
+    return num / float(
+        np.linalg.norm(list(x.values())) * np.linalg.norm(list(y.values()))
+    )
 
 
-def dice_sim(x, y):
+def dice_sim(x: TermVector, y: TermVector) -> float:
+    """
+    Computes the Dice similarity between two sparse term vectors.
+
+    This is often used in NLP to find how many features are shared
+    relative to the total number of features available.
+    """
+    # Numerator: 2 times the dot product (intersection of weights)
+    num = 2 * dictdot(x, y)
+
+    # Denominator: The sum of all weights in both vectors
+    denominator = sum(x.values()) + sum(y.values())
+
+    # Avoid division by zero if both dictionaries are empty
+    if denominator == 0:
+        return 0.0
+
+    return num / denominator
 
 
+def jaccard_sim(x: TermVector, y: TermVector) -> float:
+    """
+    Computes the Jaccard similarity (Intersection over Union). Formula: |X ∩ Y| / (|X| + |Y| - |X ∩ Y|)
 
-def jaccard_sim(x, y):
-    return 0  # TODO: implement
+    Useful when you want to penalize vectors that have many unique
+    terms that do not appear in the other vector.
+    """
+    # Intersection
+    num: float = dictdot(x, y)
+
+    # Union: Sum of weights minus the intersection (to avoid double-counting)
+    denominator: float = sum(x.values()) + sum(y.values()) - num
+
+    if denominator == 0:
+        return 0.0
+
+    return num / denominator
 
 
-def overlap_sim(x, y):
-    return 0  # TODO: implement
+def overlap_sim(x, y) -> float:
+    """
+    Computes the Overlap coefficient.
+    Formula: |X ∩ Y| / min(|X|, |Y|)
+
+    If vector X is a complete subset of vector Y (or vice versa),
+    this will return 1.0, regardless of how much larger Y is.
+    """
+    num: float = dictdot(x, y)
+
+    # Corrected typo: 'deniminator' -> 'denominator'
+    denominator: float = min(sum(x.values()), sum(y.values()))
+
+    if denominator == 0:
+        return 0.0
+
+    return num / denominator
 
 
 ### Precision/Recall
