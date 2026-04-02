@@ -41,6 +41,7 @@ class Document(NamedTuple):
 
 
 CATAGORY = str
+ONE = 1
 
 
 def read_stopwords(file) -> Set[str]:
@@ -315,8 +316,17 @@ def compute_tfidf(
     return tf_idf
 
 
-def compute_boolean(doc, doc_freqs, weights):
-    return {}  # TODO: implement
+def compute_boolean(doc: Document) -> Dict[str, float]:
+    vec: Dict[str, float] = {}
+
+    for sec in doc.sections():
+        for token in sec:
+            vec[token] = 1.0
+
+    return vec
+
+
+
 
 
 ### Vector Similarity
