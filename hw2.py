@@ -326,32 +326,48 @@ def compute_boolean(doc: Document) -> Dict[str, float]:
     return vec
 
 
-
-
-
 ### Vector Similarity
 
 
-def dictdot(x: Dict[str, float], y: Dict[str, float]):
+def dictdot(x: Dict[str, float], y: Dict[str, float]) -> float:
     """
     Computes the dot product of vectors x and y, represented as sparse dictionaries.
+
+    Args:
+        x: First vector represented as a dictionary mapping terms to their weights.
+        y: Second vector represented as a dictionary mapping terms to their weights.
+
+    return:
+        computed dot product as a float
     """
-    keys = list(x.keys()) if len(x) < len(y) else list(y.keys())
+    keys = list(x.keys()) if (len(x) < len(y)) else (list(y.keys()))
     return sum(x.get(key, 0) * y.get(key, 0) for key in keys)
 
 
-def cosine_sim(x, y):
+def cosine_sim(x: Dict[str, float], y: Dict[str, float], norms: DefaultDict[dict, float]):
     """
     Computes the cosine similarity between two sparse term vectors represented as dictionaries.
     """
     num = dictdot(x, y)
     if num == 0:
         return 0
-    return num / (norm(list(x.values())) * norm(list(y.values())))
+
+    x_norm = norms[x]
+    y_norm = norms[y]
+
+    if(x_norm == 0):
+        x_norm = np.linalg.norm(list(x.values()))
+        norms[x] = float(x_norm)
+
+    if (y_norm == 0):
+        y_norm = np.linalg.norm(list(y.values()))
+        norms[y] = float(y_norm)
+    
+    return num / (np.linalg.norm(list(x.values())) * np.linalg.norm(list(y.values())))
 
 
 def dice_sim(x, y):
-    return 0  # TODO: implement
+
 
 
 def jaccard_sim(x, y):
