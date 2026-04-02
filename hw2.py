@@ -1,8 +1,10 @@
 import itertools
 import re
 from collections import Counter, defaultdict
-from typing import Dict, List, NamedTuple, Set
+from typing import DefaultDict, Dict, List, NamedTuple, Set
 
+from nltk import StemmerI
+from nltk.corpus import CategorizedTaggedCorpusReader
 import numpy as np
 from numpy.linalg import norm
 from nltk.stem.snowball import SnowballStemmer, stopwords
@@ -34,64 +36,119 @@ class Document(NamedTuple):
         )
 
 
-def read_stopwords(file):
-    """
-    Genrator that yields stopwords from the given file. You can use it like this:
+CATAGORY = str
 
-    NOTE: Using a generator here because text files can be very large,
-    and we don't want to load everything into memory at once. This way, we can read one word at a time.
+
+def read_stopwords(file) -> Set[str]:
+    """
+    returns a set containing all the tokens in a file
+
+
+    NOTE: By itterating over the lines as a generator this code
+    has been made memory efficient, so that it can read large files without running out of memory.
+    If you read the whole file into a string, then split, then convert to a set, that would be less memory efficient.
 
     @param file: the file to be read
+
+    @returns set:
     """
     with open(file) as f:
-        for line in f:
-            for token in line.split():
-                yield token
+        return {token for line in f for token in line.split()}
 
 
-# Read all the stop wor
-stop_words: Set[str] = set()
-for token in read_stopwords("common_words"):
-    stop_words.add(token)
+# Read all the stop words
+stop_words: Set[str] = read_stopwords("commonwords.txt")
 
-stemmer = SnowballStemmer("english")
+# HACK: This here creates a word stemmer. A stemmer is an obejct that can be used to stem words.
+# Running -> ran, runs -> run, etc. Stemming is a common preprocessing step in IR systems.
+stemmer: StemmerI = SnowballStemmer("english")
 
 
 def read_rels(file):
     """
     Reads the file of related documents and returns a dictionary of query id -> list of related documents
     """
-    rels = {}
+    # dictionary to store the related querys with documents
+    related_query_doc: Dict[int, List[int]] = {}
     with open(file) as f:
+        # Appends a key value pair where value is a list of related documents
         for line in f:
-            qid, rel = line.strip().split()
+            line_list: List[str] = line.strip().split()
+            assert len(line_list) == 2, "Invalid line found in file"
+            qid, rel = line_list
             qid = int(qid)
             rel = int(rel)
-            if qid not in rels:
-                rels[qid] = []
-            rels[qid].append(rel)
-    return rels
+
+            # If the quirie ID has not been seen before, then add an empty list as the value
+            if qid not in related_query_doc:
+                related_query_doc[qid] = []
+            related_query_doc[qid].append(rel)
+
+    return related_query_doc
 
 
+# ISSUE: WTF does this code do.
 def read_docs(file):
     """
-    Reads the corpus into a list of Documents
+    Parses a formatted text corpus (like the CACM dataset) into a list of Document objects.
+
+    This function reads a file line by line and separates the content into specific
+    categories based on dot-prefixed markers (e.g., .I, .T, .A). The text within
+    the title, author, keyword, and abstract sections is tokenized into lowercase
+    words and stored in a structured format.
+
+    Args:
+        file (str or os.PathLike): The file path to the corpus text file (e.g., 'cacm.txt').
+
+    Returns:
+        list: A list of `Document` objects. Each `Document` is instantiated with:
+            - id (int): The document ID (starting from 1).
+            - authors (list of str): Lowercase tokens from the Author (.A) section.
+            - title (list of str): Lowercase tokens from the Title (.T) section.
+            - keywords (list of str): Lowercase tokens from the Keyword (.K) section.
+            - abstract/words (list of str): Lowercase tokens from the Word (.W) section.
+
+    Notes:
+        - The input file must follow a specific marker structure:
+          '.I <num>' marks the start of a new document.
+          '.<char>' (where <char> is a letter) sets the active category for subsequent lines.
+        - Requires `collections.defaultdict`, `re`, and `nltk.word_tokenize` to be imported.
+        - Requires a `Document` class or namedtuple to be defined in the scope.
     """
-    docs = [defaultdict(list)]  # empty 0 index
-    category = ""
+    docs: List[DefaultDict[CATAGORY, List[str]]] = [defaultdict(list)]  # empty 0 index
+    doc_id_to_index: Dict[int, int] = {}  # Stores document_ID -> list_index
+    category: CATAGORY = ""  # Stores the last seen category
+
     with open(file) as f:
-        i = 0
+        i: int = 1  # Counter of the document
+        id: int = 0
         for line in f:
             line = line.strip()
             if line.startswith(".I"):
-                i = int(line[3:])
+                # ".I" represents the start of a new document, and the number following it is the document ID.
+                # Create a new defaultdict to store the sections of the new document
+                id: int = int(line[3:])
+                doc_id_to_index[id] = i
+                i += 1
+
                 docs.append(defaultdict(list))
+
+            # If it starts with a "." followed by any letter then its a category indicator
             elif re.match(r"\.\w", line):
                 category = line[1]
-            elif line != "":
-                for word in word_tokenize(line):
-                    docs[i][category].append(word.lower())
 
+            # If its not an ID nor a Document category then it must be the data payload for the last category
+            elif line != "":
+                assert category != "" and id == 0, (
+                    f"Couldn't find any category before the data. {id=}, {category=}"
+                )
+
+                # Tokenize the line and add each document to the category
+                for word in word_tokenize(line):
+                    index: int = doc_id_to_index[id]
+                    docs[index][category].append(word.lower())
+
+    # Return a created document for each defaultdict
     return [
         Document(i + 1, d["A"], d["T"], d["K"], d["W"]) for i, d in enumerate(docs[1:])
     ]
