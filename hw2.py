@@ -1,7 +1,11 @@
 import itertools
+import math
 import re
 from collections import Counter, defaultdict
 from typing import DefaultDict, Dict, List, NamedTuple, Set
+from nltk.corpus.reader import documents
+from nltk.text import namedtuple
+from typing_extensions import Doc
 
 from nltk import StemmerI
 from nltk.corpus import CategorizedTaggedCorpusReader
@@ -23,7 +27,7 @@ class Document(NamedTuple):
     keyword: List[str]
     abstract: List[str]
 
-    def sections(self):
+    def sections(self) -> List[List[str]]:
         return [self.author, self.title, self.keyword, self.abstract]
 
     def __repr__(self):
@@ -87,8 +91,7 @@ def read_rels(file):
     return related_query_doc
 
 
-# ISSUE: WTF does this code do.
-def read_docs(file):
+def read_docs(file) -> List[Document]:
     """
     Parses a formatted text corpus (like the CACM dataset) into a list of Document objects.
 
@@ -155,23 +158,72 @@ def read_docs(file):
 
 
 def stem_doc(doc: Document):
+    """Returns a new Document with all words in its sections stemmed.
+
+    Args:
+        doc (Document): The original Document to process.
+
+    Returns:
+        Document: A new Document with stemmed text sections and the original ID.
+
+    Notes:
+        Requires a globally defined `stemmer` and a `doc.sections()` method.
+    """
+
     return Document(
-        doc.doc_id, *[[stemmer.stem(word) for word in sec] for sec in doc.sections()]
+        doc.doc_id,
+        *[[stemmer.stem(word) for word in section] for section in doc.sections()],  # pyright: ignore[reportArgumentType]
     )
 
 
-def stem_docs(docs: List[Document]):
+def stem_docs(docs: List[Document]) -> List[Document]:
+    """Returns a List of stemmed Document with all words in their sections stemmed.
+
+    Args:
+        doc (Document): The original Document to process.
+
+    Returns:
+        Document: A new Document with stemmed text sections and the original ID.
+
+    Notes:
+        Requires a globally defined `stemmer` and a `doc.sections()` method.
+    """
     return [stem_doc(doc) for doc in docs]
 
 
 def remove_stopwords_doc(doc: Document):
+    """
+    Filters out stop words from the sections of a Document and returns a new Document with the filtered sections.
+
+    Args:
+        doc (Document): The original Document to process.
+
+    Returns:
+        Document: A new Document with filted text from stop words
+
+    Notes:
+        Requires nltk.stem.snowball.stopwords and a `doc.sections()` method.
+    """
+
     return Document(
         doc.doc_id,
-        *[[word for word in sec if word not in stopwords] for sec in doc.sections()],
+        *[[word for word in sec if word not in stopwords] for sec in doc.sections()],  # pyright: ignore[reportOperatorIssue]
     )
 
 
 def remove_stopwords(docs: List[Document]):
+    """Removes all the stop words for a collections of document
+
+    Args:
+        doc (Document): The original Document to process.
+
+    Returns:
+        Document: A new Document with stemmed text sections and the original ID.
+
+    Notes:
+        Requires a globally defined `stemmer` and a `doc.sections()` method.
+    """
+
     return [remove_stopwords_doc(doc) for doc in docs]
 
 
@@ -188,19 +240,44 @@ class TermWeights(NamedTuple):
 def compute_doc_freqs(docs: List[Document]):
     """
     Computes document frequency, i.e. how many documents contain a specific word
+
+    Args:
+        docs: The list of documents
     """
     freq = Counter()
     for doc in docs:
-        words = set()
+        # Create a new set for each document so that repeated words in the same document only count once for document frequency
+        words_set = set()
         for sec in doc.sections():
             for word in sec:
-                words.add(word)
-        for word in words:
+                words_set.add(word)
+        for word in words_set:
             freq[word] += 1
     return freq
 
 
-def compute_tf(doc: Document, doc_freqs: Dict[str, int], weights: list):
+def compute_tf(doc: Document, weights: TermWeights) -> Dict[str, float]:
+    """
+    Computes the Weighted Term Frequency (TF) vector for a single document.
+
+    Unlike standard term frequency which counts raw occurrences, this function
+    calculates a score for each word based on the section(s) of the document
+    in which it appears. Words found in higher weighted sections (like the title)
+    receive a larger boost to their frequency score.
+
+    Args:
+        doc (Document): The parsed Document object containing tokenized lists
+            for `author`, `keyword`, `title`, and `abstract`.
+        weights (TermWeights): An object defining the numeric multipliers
+            for each document section (e.g., weights.title = 5.0).
+
+    Returns:
+        dict: A dictionary mapping each unique word (str) in the document to
+            its total weighted frequency score (float).
+
+    Notes:
+        - Requires `collections.defaultdict` to be imported.
+    """
     vec = defaultdict(float)
     for word in doc.author:
         vec[word] += weights.author
@@ -213,8 +290,29 @@ def compute_tf(doc: Document, doc_freqs: Dict[str, int], weights: list):
     return dict(vec)  # convert back to a regular dict
 
 
-def compute_tfidf(doc, doc_freqs, weights):
-    return {}  # TODO: implement
+def compute_tfidf(
+    doc: Document, doc_freqs: Dict[str, float], weights: TermWeights, N: int
+):
+    """
+    Computes the TF-IDF vector for a single document.
+    Uses the formula: Term_Frequency(word) * log(N / Document_Frequency(word)),
+    where N is the total number of documents in the corpus.
+    """
+    assert len(doc_freqs) != 0, "Document frequencies cannot be empty"
+
+    tf_idf: Dict[str, float] = {}
+    tf: Dict[str, float] = compute_tf(doc, weights)
+
+    # Because 'tf' already contains all unique words in the doc,
+    # we can just loop through it directly
+    for word, term_frequency in tf.items():
+        # Safely get the document frequency
+        document_frequency: float = doc_freqs.get(word, 0)
+
+        # Calculate and store the score
+        tf_idf[word] = term_frequency * (math.log(N) - math.log(document_frequency + 1))
+
+    return tf_idf
 
 
 def compute_boolean(doc, doc_freqs, weights):
