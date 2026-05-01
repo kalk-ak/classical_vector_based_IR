@@ -1,9 +1,21 @@
 import itertools
 import math
+from optparse import Option
 from os import device_encoding
 import re
 from collections import Counter, defaultdict
-from typing import DefaultDict, Dict, List, Mapping, NamedTuple, Set, Union
+from typing import (
+    DefaultDict,
+    Dict,
+    FrozenSet,
+    List,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Set,
+    Union,
+)
+import nltk
 from nltk.corpus.reader import documents
 from nltk.tag import mapping
 from nltk.text import namedtuple
@@ -45,7 +57,6 @@ class Document(NamedTuple):
 
 TermVector = Mapping[str, Union[float, int]]
 CATAGORY = str
-ONE = 1
 
 
 def read_stopwords(file) -> Set[str]:
@@ -75,7 +86,7 @@ stemmer: StemmerI = SnowballStemmer("english")
 
 def read_rels(file):
     """
-    Reads the file of related documents and returns a dictionary of query id -> list of related documents
+    Reads the file of related documents and returns a dictionary that maps {query id -> list of related documents}
     """
     # dictionary to store the related querys with documents
     related_query_doc: Dict[int, List[int]] = {}
@@ -162,7 +173,7 @@ def read_docs(file) -> List[Document]:
     ]
 
 
-def stem_doc(doc: Document):
+def stem_doc(doc: Document) -> Document:
     """Returns a new Document with all words in its sections stemmed.
 
     Args:
@@ -181,7 +192,7 @@ def stem_doc(doc: Document):
     )
 
 
-def stem_docs(docs: List[Document]) -> List[Document]:
+def stem_docs_list(docs: List[Document]) -> List[Document]:
     """Returns a List of stemmed Document with all words in their sections stemmed.
 
     Args:
@@ -196,7 +207,7 @@ def stem_docs(docs: List[Document]) -> List[Document]:
     return [stem_doc(doc) for doc in docs]
 
 
-def remove_stopwords_doc(doc: Document):
+def remove_stopwords_doc(doc: Document) -> Document:
     """
     Filters out stop words from the sections of a Document and returns a new Document with the filtered sections.
 
@@ -305,6 +316,7 @@ def compute_tfidf(doc: Document, doc_freqs: TermVector, weights: TermWeights, N:
 
     tf_idf: TermVector = {}
     tf: TermVector = compute_tf(doc, weights)
+    epsilon: float = 1e-10  # small constant to prevent division by zero
 
     # Because 'tf' already contains all unique words in the doc,
     # we can just loop through it directly
@@ -313,7 +325,9 @@ def compute_tfidf(doc: Document, doc_freqs: TermVector, weights: TermWeights, N:
         document_frequency: float = doc_freqs.get(word, 0)
 
         # Calculate and store the score
-        tf_idf[word] = term_frequency * (math.log(N) - math.log(document_frequency + 1))
+        tf_idf[word] = term_frequency * (
+            math.log(N) - math.log(document_frequency + epsilon)
+        )
 
     return tf_idf
 
@@ -342,12 +356,12 @@ def dictdot(x: TermVector, y: TermVector) -> float:
     return:
         computed dot product as a float
     """
-    keys = list(x.keys()) if (len(x) < len(y)) else (list(y.keys()))
+    keys = list(x.keys() if (len(x) < len(y)) else y.keys())
     return sum(x.get(key, 0) * y.get(key, 0) for key in keys)
 
 
 def cosine_sim(
-    x: TermVector, y: TermVector, norms: DefaultDict[TermVector, float]
+    x: TermVector, y: TermVector, norms: DefaultDict[FrozenSet[TermVector], float]
 ) -> float:
     """
     Computes the cosine similarity between two sparse term vectors represented as dictionaries.
@@ -363,20 +377,22 @@ def cosine_sim(
     if num == 0:
         return 0
 
-    x_norm = norms[x]
-    y_norm = norms[y]
+    # Convert the dictionary into a hashable frozenset of items to use as a key for caching the norms
+    x_key: frozenset = frozenset(x.items())
+    y_key: frozenset = frozenset(y.items())
+
+    x_norm = norms[x_key]
+    y_norm = norms[y_key]
 
     if x_norm == 0:
         x_norm = np.linalg.norm(list(x.values()))
-        norms[x] = float(x_norm)
+        norms[x_key] = float(x_norm)
 
     if y_norm == 0:
         y_norm = np.linalg.norm(list(y.values()))
-        norms[y] = float(y_norm)
+        norms[y_key] = float(y_norm)
 
-    return num / float(
-        np.linalg.norm(list(x.values())) * np.linalg.norm(list(y.values()))
-    )
+    return num / float(x_norm * y_norm)
 
 
 def dice_sim(x: TermVector, y: TermVector) -> float:
@@ -441,9 +457,13 @@ def overlap_sim(x, y) -> float:
 
 
 def interpolate(x1, y1, x2, y2, x):
-    m = (y2 - y1) / (x2 - x1)
-    b = y1 - m * x1
-    return m * x + b
+    m = (y2 - y1) / (
+        x2 - x1
+    )  # Calculate the slope of the line between the two points (x1, y1) and (x2, y2)
+    b = y1 - m * x1  # Calculates the intercept of the line using the slope
+    return (
+        m * x + b
+    )  # interpolates the third point from the linear regression fitted with the two points
 
 
 def precision_at(recall: float, results: List[int], relevant: List[int]) -> float:
@@ -590,8 +610,8 @@ def process_docs_and_queries(docs, queries, stem, removestop, stopwords):
         processed_docs = remove_stopwords(processed_docs)
         processed_queries = remove_stopwords(processed_queries)
     if stem:
-        processed_docs = stem_docs(processed_docs)
-        processed_queries = stem_docs(processed_queries)
+        processed_docs = stem_docs_list(processed_docs)
+        processed_queries = stem_docs_list(processed_queries)
     return processed_docs, processed_queries
 
 
