@@ -457,6 +457,9 @@ def overlap_sim(x, y) -> float:
 
 
 def interpolate(x1, y1, x2, y2, x):
+    """
+    interpolates the y value for a given x based on two known points (x1, y1) and (x2, y2) using linear interpolation.
+    """
     m = (y2 - y1) / (
         x2 - x1
     )  # Calculate the slope of the line between the two points (x1, y1) and (x2, y2)
@@ -466,7 +469,7 @@ def interpolate(x1, y1, x2, y2, x):
     )  # interpolates the third point from the linear regression fitted with the two points
 
 
-def precision_at(recall: float, results: List[int], relevant: List[int]) -> float:
+def precision_at(at_recall: float, results: List[int], relevant: List[int]) -> float:
     """
     This function should compute the precision at the specified recall level.
     If the recall level is in between two points, you should do a linear interpolation
@@ -480,7 +483,58 @@ def precision_at(recall: float, results: List[int], relevant: List[int]) -> floa
     `results` is a sorted list of document ids
     `relevant` is a list of relevant documents
     """
-    return 1  # TODO: implement
+
+    length: int = len(results)
+    # EDGE CASE: return zero if there are no results
+    if length == 0:
+        return 0
+
+    precision = recall = 0
+
+    # Convert all the relevant document id's to a set so that we can have an O(1) lookup
+    relevant_doc_ids: Set[int] = set(relevant)
+
+    # initally every relevant document is a false negative, and every non-relevant document is a true negative
+    false_negatives: int = len(relevant_doc_ids)
+
+    # Dynamic variable to store last seen recall and precision values for interpolation
+    last_recall_and_percision: tuple = (recall, precision)
+
+    # Create a set to store all the elements that are seen before for assertion
+    seen_before: Set[int] = set()
+
+    # Store the TP, TN, FP, FN
+    true_posetive = false_posetive = 1e-10
+    correct: int = 0
+    for i, id in enumerate(results):
+        if id in relevant_doc_ids:
+            true_posetive += 1
+            if id in seen_before:
+                raise ValueError("Duplicate document id found in results")
+            seen_before.add(id)
+
+            # Update the false negatives count since we have seen one of the relevant documents
+            false_negatives -= 1
+
+        else:
+            false_posetive += 1
+
+        precision = true_posetive / (true_posetive + false_posetive)
+        recall = true_posetive / (true_posetive + false_negatives)
+
+        # Early stop if we have reached the recall level we want
+        if recall >= at_recall:
+            break
+
+        last_recall_and_percision = (recall, precision)
+
+    return interpolate(
+        last_recall_and_percision[0],
+        last_recall_and_percision[1],
+        recall,
+        precision,
+        at_recall,
+    )
 
 
 def mean_precision1(results, relevant):
