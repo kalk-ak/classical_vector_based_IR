@@ -485,30 +485,34 @@ def precision_at(at_recall: float, results: List[int], relevant: List[int]) -> f
     """
 
     length: int = len(results)
-    # EDGE CASE: return zero if there are no results
-    if length == 0:
-        return 0
 
-    precision = recall = 0
-
-    # Convert all the relevant document id's to a set so that we can have an O(1) lookup
-    relevant_doc_ids: Set[int] = set(relevant)
-
-    # initally every relevant document is a false negative, and every non-relevant document is a true negative
-    false_negatives: int = len(relevant_doc_ids)
+    # initally precision = 1 since we haven't seen any non-relevant documents, and recall = 0 since we haven't seen any relevant documents
+    precision: float = 1.0
+    recall: float = 0.0
 
     # Dynamic variable to store last seen recall and precision values for interpolation
     last_recall_and_percision: tuple = (recall, precision)
 
-    # Create a set to store all the elements that are seen before for assertion
+    # Convert all the relevant document id's to a set so that we can have an O(1) lookup
+    relevant_doc_ids: Set[int] = set(relevant)
+
+    assert len(relevant_doc_ids) == len(relevant), (
+        "There is a duplicate id in the relevant document ids"
+    )
+
+    # Initally every relevant document is a false negative, and every non-relevant document is a true negative
+    false_negatives: int = len(relevant_doc_ids)
+
+    # NOTE: only used for assertion, to check if there are no duplicate document ids in the results
     seen_before: Set[int] = set()
 
-    # Store the TP, TN, FP, FN
-    true_posetive = false_posetive = 1e-10
-    correct: int = 0
-    for i, id in enumerate(results):
+    # Store the TP and FP
+    true_posetive = false_posetive = 0
+    for id in results:
         if id in relevant_doc_ids:
             true_posetive += 1
+
+            # ASSERTION BLOCK:
             if id in seen_before:
                 raise ValueError("Duplicate document id found in results")
             seen_before.add(id)
